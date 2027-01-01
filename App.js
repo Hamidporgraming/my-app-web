@@ -7,8 +7,14 @@ import {
   TouchableOpacity,
   ScrollView,
   SafeAreaView,
+  Platform,
+  Vibration,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const TASKS_KEY = '@daily_focus_tasks';
+const STREAK_KEY = '@daily_focus_streak';
 
 export default function App() {
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
@@ -16,18 +22,92 @@ export default function App() {
   const [mode, setMode] = useState('focus'); // 'focus' | 'break'
   const [tasks, setTasks] = useState([]);
   const [input, setInput] = useState('');
+  const [streak, setStreak] = useState({ count: 0, lastDate: null });
 
+  const getToday = () => new Date().toISOString().split('T')[0];
+
+  const getYesterday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return d.toISOString().split('T')[0];
+  };
+
+  // Play a clean chime on Web + vibrate on Mobile
+  const triggerAlert = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        gain.gain.setValueAtTime(0.25, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.8);
+      } catch (e) {}
+    } else {
+      Vibration.vibrate([0, 400, 200, 400]);
+    }
+  };
+
+  // Load saved tasks & streak
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        const savedTasks = await AsyncStorage.getItem(TASKS_KEY);
+        if (savedTasks) setTasks(JSON.parse(savedTasks));
+
+        const savedStreak = await AsyncStorage.getItem(STREAK_KEY);
+        if (savedStreak) {
+          const parsed = JSON.parse(savedStreak);
+          const today = getToday();
+          const yesterday = getYesterday();
+          if (parsed.lastDate === today || parsed.lastDate === yesterday) {
+            setStreak(parsed);
+          } else {
+            setStreak({ count: 0, lastDate: null });
+          }
+        }
+      } catch (e) {}
+    };
+    loadData();
+  }, []);
+
+  // Save tasks automatically
+  useEffect(() => {
+    AsyncStorage.setItem(TASKS_KEY, JSON.stringify(tasks)).catch(() => {});
+  }, [tasks]);
+
+  // Increment streak once per day when a focus session finishes
+  const recordDailyStreak = () => {
+    const today = getToday();
+    if (streak.lastDate === today) return;
+    const newCount = streak.lastDate === getYesterday() ? streak.count + 1 : 1;
+    const updated = { count: newCount, lastDate: today };
+    setStreak(updated);
+    AsyncStorage.setItem(STREAK_KEY, JSON.stringify(updated)).catch(() => {});
+  };
+
+  // Countdown timer
   useEffect(() => {
     let interval = null;
     if (isRunning && secondsLeft > 0) {
       interval = setInterval(() => {
         setSecondsLeft((prev) => prev - 1);
       }, 1000);
-    } else if (secondsLeft === 0) {
+    } else if (isRunning && secondsLeft === 0) {
       setIsRunning(false);
+      triggerAlert();
+      if (mode === 'focus') {
+        recordDailyStreak();
+      }
     }
     return () => clearInterval(interval);
-  }, [isRunning, secondsLeft]);
+  }, [isRunning, secondsLeft, mode]);
 
   const switchMode = (newMode) => {
     setIsRunning(false);
@@ -59,7 +139,12 @@ export default function App() {
     <SafeAreaView style={styles.safe}>
       <StatusBar style="light" />
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.header}>Daily Focus</Text>
+        <View style={styles.topBar}>
+          <Text style={styles.header}>Daily Focus</Text>
+          <View style={styles.streakBadge}>
+            <Text style={styles.streakText}>🔥 {streak.count}d</Text>
+          </View>
+        </View>
 
         {/* Timer Card */}
         <View style={styles.card}>
@@ -92,6 +177,9 @@ export default function App() {
               onPress={() => switchMode(mode)}
             >
               <Text style={styles.btnText}>Reset</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.testBtn} onPress={triggerAlert}>
+              <Text style={styles.btnText}>🔔</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -155,12 +243,29 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
   header: {
     fontSize: 28,
     fontWeight: 'bold',
     color: '#F8FAFC',
-    marginBottom: 20,
-    textAlign: 'center',
+  },
+  streakBadge: {
+    backgroundColor: '#1E293B',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  streakText: {
+    color: '#FBBF24',
+    fontWeight: 'bold',
+    fontSize: 16,
   },
   card: {
     backgroundColor: '#1E293B',
@@ -216,6 +321,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#475569',
   },
+  testBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#334155',
+  },
   btnText: {
     color: '#FFF',
     fontWeight: 'bold',
@@ -242,54 +353,3 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   addBtn: {
-    backgroundColor: '#3B82F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    borderRadius: 10,
-  },
-  emptyText: {
-    color: '#94A3B8',
-    textAlign: 'center',
-    paddingVertical: 10,
-  },
-  taskRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#0F172A',
-    padding: 14,
-    borderRadius: 10,
-    marginBottom: 8,
-  },
-  taskMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: '#3B82F6',
-    marginRight: 12,
-  },
-  checked: {
-    backgroundColor: '#3B82F6',
-  },
-  taskText: {
-    color: '#F8FAFC',
-    fontSize: 16,
-    flexShrink: 1,
-  },
-  taskDone: {
-    textDecorationLine: 'line-through',
-    color: '#64748B',
-  },
-  deleteText: {
-    color: '#EF4444',
-    fontSize: 18,
-    paddingLeft: 10,
-  },
-});
