@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -19,10 +19,11 @@ const STREAK_KEY = '@daily_focus_streak';
 export default function App() {
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [isRunning, setIsRunning] = useState(false);
-  const [mode, setMode] = useState('focus'); // 'focus' | 'break'
+  const [mode, setMode] = useState('focus');
   const [tasks, setTasks] = useState([]);
   const [input, setInput] = useState('');
   const [streak, setStreak] = useState({ count: 0, lastDate: null });
+  const audioCtxRef = useRef(null);
 
   const getToday = () => new Date().toISOString().split('T')[0];
 
@@ -32,17 +33,28 @@ export default function App() {
     return d.toISOString().split('T')[0];
   };
 
-  // Play a clean chime on Web + vibrate on Mobile
+  const unlockAudio = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtxRef.current && AudioCtx) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume();
+      }
+    }
+  };
+
   const triggerAlert = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx();
+        unlockAudio();
+        const ctx = audioCtxRef.current;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(880, ctx.currentTime);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -54,7 +66,6 @@ export default function App() {
     }
   };
 
-  // Load saved tasks & streak
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -77,12 +88,10 @@ export default function App() {
     loadData();
   }, []);
 
-  // Save tasks automatically
   useEffect(() => {
     AsyncStorage.setItem(TASKS_KEY, JSON.stringify(tasks)).catch(() => {});
   }, [tasks]);
 
-  // Increment streak once per day when a focus session finishes
   const recordDailyStreak = () => {
     const today = getToday();
     if (streak.lastDate === today) return;
@@ -92,7 +101,6 @@ export default function App() {
     AsyncStorage.setItem(STREAK_KEY, JSON.stringify(updated)).catch(() => {});
   };
 
-  // Countdown timer
   useEffect(() => {
     let interval = null;
     if (isRunning && secondsLeft > 0) {
@@ -113,6 +121,11 @@ export default function App() {
     setIsRunning(false);
     setMode(newMode);
     setSecondsLeft(newMode === 'focus' ? 25 * 60 : 5 * 60);
+  };
+
+  const toggleTimer = () => {
+    unlockAudio();
+    setIsRunning(!isRunning);
   };
 
   const formatTime = (secs) => {
@@ -146,7 +159,6 @@ export default function App() {
           </View>
         </View>
 
-        {/* Timer Card */}
         <View style={styles.card}>
           <View style={styles.modeRow}>
             <TouchableOpacity
@@ -168,7 +180,7 @@ export default function App() {
           <View style={styles.controls}>
             <TouchableOpacity
               style={[styles.btn, isRunning ? styles.pauseBtn : styles.startBtn]}
-              onPress={() => setIsRunning(!isRunning)}
+              onPress={toggleTimer}
             >
               <Text style={styles.btnText}>{isRunning ? 'Pause' : 'Start'}</Text>
             </TouchableOpacity>
@@ -184,7 +196,6 @@ export default function App() {
           </View>
         </View>
 
-        {/* Top 3 Tasks Card */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>
             Today's Top 3 ({tasks.filter((t) => t.done).length}/3)
@@ -353,3 +364,54 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   addBtn: {
+    backgroundColor: '#3B82F6',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    borderRadius: 10,
+  },
+  emptyText: {
+    color: '#94A3B8',
+    textAlign: 'center',
+    paddingVertical: 10,
+  },
+  taskRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F172A',
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  taskMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#3B82F6',
+    marginRight: 12,
+  },
+  checked: {
+    backgroundColor: '#3B82F6',
+  },
+  taskText: {
+    color: '#F8FAFC',
+    fontSize: 16,
+    flexShrink: 1,
+  },
+  taskDone: {
+    textDecorationLine: 'line-through',
+    color: '#64748B',
+  },
+  deleteText: {
+    color: '#EF4444',
+    fontSize: 18,
+    paddingLeft: 10,
+  },
+});
